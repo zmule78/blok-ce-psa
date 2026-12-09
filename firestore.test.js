@@ -5,6 +5,8 @@ const {
 } = require("@firebase/rules-unit-testing");
 const { test, before, after, beforeEach } = require("node:test");
 const fs = require("node:fs");
+const crypto = require("node:crypto");
+const assert = require("node:assert/strict");
 
 let testEnv;
 const PROJECT_ID = process.env.GCP_PROJECT || "demo-no-project";
@@ -986,6 +988,661 @@ test("Finance entries & Budget plans: Warga and Pengurus Blok read-only, Primary
   await assertSucceeds(adminDb.collection("finance_entries").doc("fin_1").delete());
   await assertSucceeds(adminDb.collection("budget_plans").doc("plan_1").delete());
 });
+
+test("Managed accounts: Primary Admin creates & activates, unauth/non-admin denied, inactive claim denied, owner binds email & updates credentials", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const created = tsPast(5000);
+  const accAliceId = "acc_alice_01";
+  const accBobId = "acc_bob_02";
+
+  // Regular member & unauthenticated users cannot create or list managed_accounts
+  await assertFails(unauthDb.collection("managed_accounts").get());
+  await assertFails(aliceDb.collection("managed_accounts").get());
+  await assertFails(
+    aliceDb.collection("managed_accounts").doc(accAliceId).set({
+      accountId: accAliceId,
+      username: "alice01",
+      passwordSalt: "salt_12345678",
+      passwordHash: "a".repeat(64),
+      active: true,
+      name: "Alice Self",
+      house: "Blok CE-01",
+      phone: "08123",
+      role: "member",
+      roleLabel: "Warga / Member",
+      hidmatEnabled: false,
+      registeredEmail: "alice@example.com",
+      emailActivated: false,
+      boundGoogleUid: "",
+      createdByUid: ALICE_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Primary Admin creates an active account for Alice (email not yet bound) and an INACTIVE account for Bob
+  await assertSucceeds(
+    adminDb.collection("managed_accounts").doc(accAliceId).set({
+      accountId: accAliceId,
+      username: "alice01",
+      passwordSalt: "salt_12345678",
+      passwordHash: "b".repeat(64),
+      active: true,
+      name: "Alice Warga",
+      house: "Blok CE-05",
+      phone: "0812345",
+      role: "member",
+      roleLabel: "Warga / Member",
+      hidmatEnabled: false,
+      registeredEmail: "",
+      emailActivated: false,
+      boundGoogleUid: "",
+      createdByUid: ADMIN_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+  await assertSucceeds(
+    adminDb.collection("managed_accounts").doc(accBobId).set({
+      accountId: accBobId,
+      username: "bob02",
+      passwordSalt: "salt_87654321",
+      passwordHash: "c".repeat(64),
+      active: false,
+      name: "Bob Nonaktif",
+      house: "Blok CE-06",
+      phone: "",
+      role: "member",
+      roleLabel: "Warga / Member",
+      hidmatEnabled: false,
+      registeredEmail: "bob@example.com",
+      emailActivated: false,
+      boundGoogleUid: "",
+      createdByUid: ADMIN_UID,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Bob's inactive account cannot be self-activated or read by Bob
+  await assertFails(
+    bobDb.collection("managed_accounts").doc(accBobId).update({
+      active: true,
+      boundGoogleUid: BOB_UID,
+      emailActivated: true,
+      updatedAt: tsPast(1000),
+    })
+  );
+  await assertFails(
+    bobDb.collection("managed_accounts").doc(accBobId).update({
+      boundGoogleUid: BOB_UID,
+      emailActivated: true,
+      updatedAt: tsPast(1000),
+    })
+  );
+
+  // Alice (verified Google) claims her active account & activates email
+  await assertSucceeds(
+    aliceDb.collection("managed_accounts").doc(accAliceId).update({
+      registeredEmail: "alice@example.com",
+      emailActivated: true,
+      boundGoogleUid: ALICE_UID,
+      updatedAt: tsPast(1000),
+    })
+  );
+
+  // Alice can now query her bound managed account and edit her username & password hash
+  await assertSucceeds(
+    aliceDb.collection("managed_accounts").where("boundGoogleUid", "==", ALICE_UID).get()
+  );
+  await assertSucceeds(
+    aliceDb.collection("managed_accounts").doc(accAliceId).update({
+      username: "alice_ce05",
+      passwordSalt: "newsalt_9988",
+      passwordHash: "d".repeat(64),
+      updatedAt: tsPast(500),
+    })
+  );
+
+  // Alice CANNOT escalate role or deactivate/hijack someone else's account
+  await assertFails(
+    aliceDb.collection("managed_accounts").doc(accAliceId).update({
+      role: "admin",
+      updatedAt: tsPast(200),
+    })
+  );
+  await assertFails(bobDb.collection("managed_accounts").doc(accAliceId).get());
+
+  // Primary Admin activates Bob's account -> Bob can query by verified registeredEmail
+  await assertSucceeds(
+    adminDb.collection("managed_accounts").doc(accBobId).update({
+      active: true,
+      updatedAt: tsPast(200),
+    })
+  );
+  await assertSucceeds(
+    bobDb.collection("managed_accounts").where("registeredEmail", "==", "bob@example.com").where("active", "==", true).get()
+  );
+});
+
+test("FCM tokens & push notifications: owner token registration, admin-only dispatch, cross-user denial", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  // Unauthenticated access denied
+  await assertFails(unauthDb.collection("fcm_tokens").doc(ALICE_UID).get());
+  await assertFails(unauthDb.collection("push_notifications").get());
+
+  // Alice can register and read her own FCM token as member
+  await assertSucceeds(
+    aliceDb.collection("fcm_tokens").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      token: "fcm_token_alice_xyz123",
+      platform: "android",
+      role: "member",
+      announcementsEnabled: true,
+      paymentRemindersEnabled: true,
+      systemUpdatesEnabled: true,
+      updatedAt: tsPast(2000),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("fcm_tokens").doc(ALICE_UID).get());
+
+  // Alice cannot self-declare admin role or read Bob's token or list all tokens
+  await assertFails(
+    aliceDb.collection("fcm_tokens").doc(ALICE_UID).set({
+      uid: ALICE_UID,
+      token: "fcm_token_alice_xyz123",
+      platform: "android",
+      role: "admin",
+      announcementsEnabled: true,
+      paymentRemindersEnabled: true,
+      systemUpdatesEnabled: true,
+      updatedAt: tsPast(1500),
+    })
+  );
+  await assertFails(bobDb.collection("fcm_tokens").doc(ALICE_UID).get());
+  await assertFails(aliceDb.collection("fcm_tokens").get());
+
+  // Admin can list FCM tokens and publish push notifications
+  await assertSucceeds(adminDb.collection("fcm_tokens").get());
+  await assertSucceeds(
+    adminDb.collection("push_notifications").doc("push_1").set({
+      title: "Pengingat Iuran Bulan Ini",
+      message: "Mohon segera melunasi iuran bulanan sebelum tanggal 10.",
+      eventType: "payment_reminder",
+      targetScope: "unpaid",
+      targetTab: "PAY",
+      authorUid: ADMIN_UID,
+      authorName: "Admin Utama",
+      createdAt: tsPast(1000),
+    })
+  );
+
+  // Member (Alice) cannot publish, update, or delete push_notifications, but can read
+  await assertFails(
+    aliceDb.collection("push_notifications").doc("push_alice").set({
+      title: "Fake Blast",
+      message: "Should fail",
+      eventType: "announcement",
+      targetScope: "all",
+      targetTab: "INFO",
+      authorUid: ALICE_UID,
+      authorName: "Alice",
+      createdAt: tsPast(500),
+    })
+  );
+  await assertSucceeds(aliceDb.collection("push_notifications").get());
+  await assertFails(aliceDb.collection("push_notifications").doc("push_1").delete());
+  await assertSucceeds(adminDb.collection("push_notifications").doc("push_1").delete());
+});
+
+test("Manual login index: unauth exact hash get allowed, list & spoofing denied, bound owner batch update allowed", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const unauthDb = testEnv.unauthenticatedContext().firestore();
+
+  const sha = (s) => crypto.createHash("sha256").update(s).digest("hex");
+  const uHash = `u_${sha("blokcepsa:login:v1:username:alice01")}`;
+  const uNewHash = `u_${sha("blokcepsa:login:v1:username:alice_ce05")}`;
+  const eHash = `e_${sha("blokcepsa:login:v1:email:alice@example.com")}`;
+
+  const created = tsPast(5000);
+  const accId = "acc_alice_index";
+  const baseAccount = {
+    accountId: accId,
+    username: "alice01",
+    passwordSalt: "salt_12345678",
+    passwordHash: "b".repeat(64),
+    active: true,
+    name: "Alice Warga",
+    house: "Blok CE-05",
+    phone: "0812345",
+    role: "member",
+    roleLabel: "Warga / Member",
+    hidmatEnabled: false,
+    registeredEmail: "",
+    emailActivated: false,
+    boundGoogleUid: "",
+    createdByUid: ADMIN_UID,
+    updatedAt: created,
+  };
+
+  // Unauthenticated and non-admin users cannot list or directly create arbitrary index docs
+  await assertFails(unauthDb.collection("manual_login_index").get());
+  await assertFails(aliceDb.collection("manual_login_index").get());
+  await assertFails(unauthDb.collection("manual_login_index").doc("not_a_valid_hash").get());
+  await assertFails(aliceDb.collection("manual_login_index").doc(uHash).set(baseAccount));
+
+  // Primary Admin creates managed_accounts + manual_login_index atomically
+  await assertSucceeds(
+    adminDb.collection("managed_accounts").doc(accId).set({
+      ...baseAccount,
+      createdAt: created,
+    })
+  );
+  await assertSucceeds(adminDb.collection("manual_login_index").doc(uHash).set(baseAccount));
+
+  // Unauthenticated user on a new device can fetch ONLY via exact SHA-256 lookupId
+  const fetched = await assertSucceeds(unauthDb.collection("manual_login_index").doc(uHash).get());
+  if (!fetched.exists || fetched.data().accountId !== accId) {
+    throw new Error("Expected exact manual_login_index lookup to return Alice's account");
+  }
+
+  // Bound Google owner (Alice) claims account and updates index in batch matching managed_accounts
+  const claimBatch = aliceDb.batch();
+  claimBatch.update(aliceDb.collection("managed_accounts").doc(accId), {
+    registeredEmail: "alice@example.com",
+    emailActivated: true,
+    boundGoogleUid: ALICE_UID,
+    updatedAt: tsPast(2000),
+  });
+  claimBatch.set(aliceDb.collection("manual_login_index").doc(uHash), {
+    ...baseAccount,
+    registeredEmail: "alice@example.com",
+    emailActivated: true,
+    boundGoogleUid: ALICE_UID,
+    updatedAt: tsPast(2000),
+  });
+  claimBatch.set(aliceDb.collection("manual_login_index").doc(eHash), {
+    ...baseAccount,
+    registeredEmail: "alice@example.com",
+    emailActivated: true,
+    boundGoogleUid: ALICE_UID,
+    updatedAt: tsPast(2000),
+  });
+  await assertSucceeds(claimBatch.commit());
+
+  // Unauthenticated user can now also fetch by email hash
+  await assertSucceeds(unauthDb.collection("manual_login_index").doc(eHash).get());
+
+  // Alice CANNOT spoof role or password in index out of sync with managed_accounts
+  await assertFails(
+    aliceDb.collection("manual_login_index").doc(uHash).set({
+      ...baseAccount,
+      registeredEmail: "alice@example.com",
+      emailActivated: true,
+      boundGoogleUid: ALICE_UID,
+      role: "admin",
+      updatedAt: tsPast(1500),
+    })
+  );
+
+  // Alice renames username and cleans up old username hash doc
+  const renameBatch = aliceDb.batch();
+  renameBatch.update(aliceDb.collection("managed_accounts").doc(accId), {
+    username: "alice_ce05",
+    updatedAt: tsPast(1000),
+  });
+  renameBatch.set(aliceDb.collection("manual_login_index").doc(uNewHash), {
+    ...baseAccount,
+    username: "alice_ce05",
+    registeredEmail: "alice@example.com",
+    emailActivated: true,
+    boundGoogleUid: ALICE_UID,
+    updatedAt: tsPast(1000),
+  });
+  renameBatch.set(aliceDb.collection("manual_login_index").doc(eHash), {
+    ...baseAccount,
+    username: "alice_ce05",
+    registeredEmail: "alice@example.com",
+    emailActivated: true,
+    boundGoogleUid: ALICE_UID,
+    updatedAt: tsPast(1000),
+  });
+  renameBatch.delete(aliceDb.collection("manual_login_index").doc(uHash));
+  await assertSucceeds(renameBatch.commit());
+
+  // Bob cannot delete Alice's index doc
+  await assertFails(bobDb.collection("manual_login_index").doc(uNewHash).delete());
+
+  // Primary Admin can clean up
+  await assertSucceeds(adminDb.collection("manual_login_index").doc(uNewHash).delete());
+  await assertSucceeds(adminDb.collection("manual_login_index").doc(eHash).delete());
+  await assertSucceeds(adminDb.collection("managed_accounts").doc(accId).delete());
+});
+
+test("Global Kas summary & written policy: all members read live, only admins write summary, only primary admin edits/deletes paid payments", async () => {
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const pengurusDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+
+  const created = tsPast(5000);
+  await testEnv.withSecurityRulesDisabled(async (ctx) => {
+    const db = ctx.firestore();
+    await db.collection("admins").doc(BOB_UID).set({
+      userId: BOB_UID,
+      email: "bob@example.com",
+      roleLabel: "Pengurus Blok",
+      inviteCode: "CE-ADM-8899",
+      grantedByUid: ADMIN_UID,
+      createdAt: created,
+    });
+  });
+
+  // Primary Admin writes system_settings/config with Global Kas written note & deadline policy
+  await assertSucceeds(
+    adminDb.collection("system_settings").doc("config").set({
+      blokName: "Blok CE PSA",
+      subtitle: "Paguyuban Warga",
+      danaNumber: "085263195072",
+      danaAccountName: "Bendahara Blok CE",
+      customQrisData: "",
+      iuranAmount: 50000,
+      hidmatAmount: 25000,
+      reminderEnabled: true,
+      reminderTitle: "Himbauan",
+      reminderMessage: "Bayar tepat waktu",
+      pushBlastId: 0,
+      pushTargetUserId: "all_unpaid",
+      kasSystemTitle: "Kebijakan Sistem Kas Blok CE",
+      kasSystemNote: "Iuran wajib disetor paling lambat tgl 10 setiap bulan.",
+      kasSystemUpdatedBy: "Admin Utama",
+      kasSystemUpdatedLabel: "24 Nov 2026 09:00",
+      deadlineReminderEnabled: true,
+      deadlineReminderDay: 10,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Admin writes non-PII system_settings/kas_summary
+  await assertSucceeds(
+    adminDb.collection("system_settings").doc("kas_summary").set({
+      allTimePaidIuran: 500000,
+      allTimePaidHidmat: 125000,
+      allTimePaidTotal: 625000,
+      paidByMonth: { "2026-11": 625000 },
+      updatedByName: "Admin Utama",
+      updatedAt: tsPast(1000),
+    })
+  );
+
+  // Member can read both config & kas_summary, cannot write either
+  const aliceCfgSnap = await assertSucceeds(aliceDb.collection("system_settings").doc("config").get());
+  assert.equal(aliceCfgSnap.data().kasSystemTitle, "Kebijakan Sistem Kas Blok CE");
+  assert.equal(
+    aliceCfgSnap.data().kasSystemNote,
+    "Iuran wajib disetor paling lambat tgl 10 setiap bulan."
+  );
+  const aliceKasSnap = await assertSucceeds(aliceDb.collection("system_settings").doc("kas_summary").get());
+  assert.equal(aliceKasSnap.data().allTimePaidTotal, 625000);
+
+  // Admin Utama can write long kasSystemNote up to 2000 chars, >2000 rejected
+  const longNote1800 = "A".repeat(1800);
+  await assertSucceeds(
+    adminDb.collection("system_settings").doc("config").update({
+      kasSystemNote: longNote1800,
+      updatedAt: tsPast(600),
+    })
+  );
+  const aliceLongCfgSnap = await assertSucceeds(aliceDb.collection("system_settings").doc("config").get());
+  assert.equal(aliceLongCfgSnap.data().kasSystemNote, longNote1800);
+
+  await assertFails(
+    adminDb.collection("system_settings").doc("config").update({
+      kasSystemNote: "B".repeat(2001),
+      updatedAt: tsPast(550),
+    })
+  );
+
+  await assertFails(
+    aliceDb.collection("system_settings").doc("kas_summary").set({
+      allTimePaidIuran: 0,
+      allTimePaidHidmat: 0,
+      allTimePaidTotal: 0,
+      paidByMonth: {},
+      updatedAt: tsPast(500),
+    })
+  );
+  await assertFails(
+    aliceDb.collection("system_settings").doc("config").update({
+      kasSystemNote: "Spoofed note",
+      updatedAt: tsPast(500),
+    })
+  );
+
+  // Paid payment correction/deletion: Pengurus Blok denied on paid payment, Primary Admin allowed
+  const payId = `${ALICE_UID}_2026-11_iuran`;
+  await assertSucceeds(
+    adminDb.collection("payments").doc(payId).set({
+      userId: ALICE_UID,
+      month: "2026-11",
+      type: "iuran",
+      amount: 50000,
+      status: "paid",
+      dateLabel: "20 Nov 2026",
+      method: "Transfer DANA",
+      note: "Lunas awal",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertFails(
+    pengurusDb.collection("payments").doc(payId).update({
+      amount: 10000,
+      updatedAt: tsPast(500),
+    })
+  );
+  await assertFails(pengurusDb.collection("payments").doc(payId).delete());
+
+  await assertSucceeds(
+    adminDb.collection("payments").doc(payId).update({
+      amount: 55000,
+      note: "Koreksi Admin Utama",
+      updatedAt: tsPast(500),
+    })
+  );
+  await assertSucceeds(adminDb.collection("payments").doc(payId).delete());
+});
+
+test("Admin invites expiration & effective-month tariff schedule in system_settings/config", async () => {
+  const adminDb = testEnv.authenticatedContext(ADMIN_UID, {
+    email: ADMIN_EMAIL,
+    email_verified: true,
+  }).firestore();
+  const aliceDb = testEnv.authenticatedContext(ALICE_UID, {
+    email: "alice@example.com",
+    email_verified: true,
+  }).firestore();
+  const bobDb = testEnv.authenticatedContext(BOB_UID, {
+    email: "bob@example.com",
+    email_verified: true,
+  }).firestore();
+
+  const created = tsPast(5000);
+  const expiredAtMillis = Date.now() - 60000;
+  const futureAtMillis = Date.now() + 7 * 24 * 60 * 60 * 1000;
+
+  // Primary Admin creates an expired invite and a valid expiring invite
+  await assertSucceeds(
+    adminDb.collection("admin_invites").doc("CE-EXP-0001").set({
+      code: "CE-EXP-0001",
+      targetEmail: "",
+      label: "Bendahara Kadaluarsa",
+      used: false,
+      usedByUid: "",
+      usedByEmail: "",
+      createdByUid: ADMIN_UID,
+      expiresAtMillis: expiredAtMillis,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  await assertSucceeds(
+    adminDb.collection("admin_invites").doc("CE-VAL-0007").set({
+      code: "CE-VAL-0007",
+      targetEmail: "bob@example.com",
+      label: "Sekretaris 7 Hari",
+      used: false,
+      usedByUid: "",
+      usedByEmail: "",
+      createdByUid: ADMIN_UID,
+      expiresAtMillis: futureAtMillis,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Negative expiresAtMillis is rejected
+  await assertFails(
+    adminDb.collection("admin_invites").doc("CE-NEG-0001").set({
+      code: "CE-NEG-0001",
+      targetEmail: "",
+      label: "Negatif",
+      used: false,
+      usedByUid: "",
+      usedByEmail: "",
+      createdByUid: ADMIN_UID,
+      expiresAtMillis: -1,
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Alice cannot redeem an expired invite in batch
+  const expiredBatch = aliceDb.batch();
+  expiredBatch.set(aliceDb.collection("admins").doc(ALICE_UID), {
+    userId: ALICE_UID,
+    email: "alice@example.com",
+    roleLabel: "Bendahara Kadaluarsa",
+    inviteCode: "CE-EXP-0001",
+    grantedByUid: ADMIN_UID,
+    createdAt: tsPast(500),
+  });
+  expiredBatch.update(aliceDb.collection("admin_invites").doc("CE-EXP-0001"), {
+    used: true,
+    usedByUid: ALICE_UID,
+    usedByEmail: "alice@example.com",
+    updatedAt: tsPast(500),
+  });
+  await assertFails(expiredBatch.commit());
+
+  // Bob can redeem the valid non-expired invite in batch
+  const validBatch = bobDb.batch();
+  validBatch.set(bobDb.collection("admins").doc(BOB_UID), {
+    userId: BOB_UID,
+    email: "bob@example.com",
+    roleLabel: "Sekretaris 7 Hari",
+    inviteCode: "CE-VAL-0007",
+    grantedByUid: ADMIN_UID,
+    createdAt: tsPast(500),
+  });
+  validBatch.update(bobDb.collection("admin_invites").doc("CE-VAL-0007"), {
+    used: true,
+    usedByUid: BOB_UID,
+    usedByEmail: "bob@example.com",
+    updatedAt: tsPast(500),
+  });
+  await assertSucceeds(validBatch.commit());
+
+  // Primary Admin can write valid tariff schedule fields in system_settings/config
+  await assertSucceeds(
+    adminDb.collection("system_settings").doc("config").set({
+      blokName: "Blok CE PSA",
+      subtitle: "Paguyuban Warga",
+      danaNumber: "085263195072",
+      danaAccountName: "Bendahara Blok CE",
+      customQrisData: "",
+      iuranAmount: 60000,
+      hidmatAmount: 30000,
+      tariffEffectiveMonth: "2027-01",
+      previousIuranAmount: 50000,
+      previousHidmatAmount: 25000,
+      reminderEnabled: true,
+      reminderTitle: "Himbauan",
+      reminderMessage: "Bayar tepat waktu",
+      pushBlastId: 0,
+      pushTargetUserId: "all_unpaid",
+      createdAt: created,
+      updatedAt: created,
+    })
+  );
+
+  // Invalid tariffEffectiveMonth format rejected
+  await assertFails(
+    adminDb.collection("system_settings").doc("config").update({
+      tariffEffectiveMonth: "2027-1",
+      updatedAt: tsPast(200),
+    })
+  );
+
+  // Negative previousIuranAmount rejected
+  await assertFails(
+    adminDb.collection("system_settings").doc("config").update({
+      previousIuranAmount: -5000,
+      updatedAt: tsPast(150),
+    })
+  );
+});
+
+
+
 
 
 

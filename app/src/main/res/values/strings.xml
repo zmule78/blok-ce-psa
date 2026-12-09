@@ -24,4 +24,20 @@
     <string name="notification_channel_himbauan_desc">Notifikasi pop-up pengingat iuran, pengumuman mendesak, dan info warga</string>
     <string name="notification_channel_pending_name">Pengingat Status Pembayaran Pending</string>
     <string name="notification_channel_pending_desc">Layanan otomatis pengingat tagihan berstatus pending bulan berjalan</string>
+    <string name="notification_channel_deadline_name">Pengingat Jatuh Tempo Iuran</string>
+    <string name="notification_channel_deadline_desc">Notifikasi pengingat sebelum batas tanggal pembayaran iuran bulanan Blok CE PSA</string>
+    <string name="notification_channel_system_name">Pembaruan Sistem &amp; Layanan Blok CE</string>
+    <string name="notification_channel_system_desc">Notifikasi pembaruan aplikasi, layanan DANA/QRIS, dan sinkronisasi portal warga</string>
+    <string name="notification_channel_fcm_default" translatable="false">blok_ce_himbauan_channel</string>
+    <string name="offline_snackbar_title_pending">Mode offline • %1$d data menunggu sinkronisasi</string>
+    <string name="offline_snackbar_title_idle">Mode offline • Sinkronisasi data tertunda</string>
+    <string name="offline_snackbar_action_dismiss">Tutup</string>
+    <string name="offline_snackbar_icon_cd">Status koneksi offline</string>
+    <string name="offline_snackbar_dismiss_cd">Tutup notifikasi mode offline</string>
+    <string name="faq_screen_title">Pusat Bantuan &amp; FAQ</string>
+    <string name="faq_back_cd">Kembali dari halaman FAQ</string>
+    <string name="faq_search_placeholder">Cari cara bayar, aturan blok, kontak...</string>
+    <string name="global_kas_default_title">Sistem Kas Blok CE PSA</string>
+    <string name="global_kas_empty_note">Ketentuan dan catatan tertulis Sistem Kas Global Blok CE PSA ditampilkan di sini secara live untuk seluruh warga &amp; pengurus.</string>
+    <string name="admin_payment_manager_title">Koreksi Iuran &amp; Uang Masuk Warga</string>
 </resources>

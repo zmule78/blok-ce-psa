@@ -11,6 +11,10 @@ service cloud.firestore {
       return id is string && id.size() >= 1 && id.size() <= 128 && id.matches('^[a-zA-Z0-9_\\-]+$');
     }
 
+    function isValidManualLookupId(id) {
+      return id is string && id.size() == 66 && id.matches('^[ue]_[a-f0-9]{64}$');
+    }
+
     function incoming() {
       return request.resource.data;
     }
@@ -52,7 +56,14 @@ service cloud.firestore {
              data.used is bool &&
              data.usedByUid is string && data.usedByUid.size() <= 128 &&
              data.usedByEmail is string && data.usedByEmail.size() <= 120 &&
-             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128;
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128 &&
+             (!('expiresAtMillis' in data) || (data.expiresAtMillis is int && data.expiresAtMillis >= 0));
+    }
+
+    function isInviteNotExpired(inviteData) {
+      return !('expiresAtMillis' in inviteData) ||
+             inviteData.expiresAtMillis == 0 ||
+             request.time.toMillis() <= inviteData.expiresAtMillis;
     }
 
     function isValidSystemSettings(data) {
@@ -67,7 +78,24 @@ service cloud.firestore {
              data.reminderTitle is string && data.reminderTitle.size() <= 150 &&
              data.reminderMessage is string && data.reminderMessage.size() <= 500 &&
              data.pushBlastId is int && data.pushBlastId >= 0 &&
-             data.pushTargetUserId is string && data.pushTargetUserId.size() >= 1 && data.pushTargetUserId.size() <= 128;
+             data.pushTargetUserId is string && data.pushTargetUserId.size() >= 1 && data.pushTargetUserId.size() <= 128 &&
+             (!('kasSystemTitle' in data) || (data.kasSystemTitle is string && data.kasSystemTitle.size() <= 120)) &&
+             (!('kasSystemNote' in data) || (data.kasSystemNote is string && data.kasSystemNote.size() <= 2000)) &&
+             (!('kasSystemUpdatedBy' in data) || (data.kasSystemUpdatedBy is string && data.kasSystemUpdatedBy.size() <= 120)) &&
+             (!('kasSystemUpdatedLabel' in data) || (data.kasSystemUpdatedLabel is string && data.kasSystemUpdatedLabel.size() <= 60)) &&
+             (!('deadlineReminderEnabled' in data) || (data.deadlineReminderEnabled is bool)) &&
+             (!('deadlineReminderDay' in data) || (data.deadlineReminderDay is int && data.deadlineReminderDay >= 1 && data.deadlineReminderDay <= 28)) &&
+             (!('tariffEffectiveMonth' in data) || (data.tariffEffectiveMonth is string && (data.tariffEffectiveMonth == '' || (data.tariffEffectiveMonth.size() == 7 && data.tariffEffectiveMonth.matches('^\\d{4}-\\d{2}$'))))) &&
+             (!('previousIuranAmount' in data) || (data.previousIuranAmount is int && data.previousIuranAmount >= 0 && data.previousIuranAmount <= 10000000)) &&
+             (!('previousHidmatAmount' in data) || (data.previousHidmatAmount is int && data.previousHidmatAmount >= 0 && data.previousHidmatAmount <= 10000000));
+    }
+
+    function isValidGlobalKasSummary(data) {
+      return data.allTimePaidIuran is int && data.allTimePaidIuran >= 0 && data.allTimePaidIuran <= 100000000000 &&
+             data.allTimePaidHidmat is int && data.allTimePaidHidmat >= 0 && data.allTimePaidHidmat <= 100000000000 &&
+             data.allTimePaidTotal is int && data.allTimePaidTotal >= 0 && data.allTimePaidTotal <= 100000000000 &&
+             data.paidByMonth is map && data.paidByMonth.size() <= 300 &&
+             (!('updatedByName' in data) || (data.updatedByName is string && data.updatedByName.size() <= 120));
     }
 
     function isValidResident(data, residentId) {
@@ -187,6 +215,53 @@ service cloud.firestore {
              data.updatedByName is string && data.updatedByName.size() >= 1 && data.updatedByName.size() <= 120;
     }
 
+    function isValidManagedAccount(data, accountId) {
+      return data.accountId is string && data.accountId == accountId && data.accountId.size() <= 128 &&
+             data.username is string && data.username.size() >= 3 && data.username.size() <= 60 &&
+             data.username.matches('^[a-z0-9._\\-]+$') &&
+             data.passwordSalt is string && data.passwordSalt.size() >= 8 && data.passwordSalt.size() <= 64 &&
+             data.passwordHash is string && data.passwordHash.size() >= 32 && data.passwordHash.size() <= 128 &&
+             data.active is bool &&
+             data.name is string && data.name.size() >= 1 && data.name.size() <= 120 &&
+             data.house is string && data.house.size() >= 1 && data.house.size() <= 40 &&
+             data.phone is string && data.phone.size() <= 30 &&
+             data.role in ['admin', 'member'] &&
+             data.roleLabel is string && data.roleLabel.size() >= 1 && data.roleLabel.size() <= 60 &&
+             data.hidmatEnabled is bool &&
+             data.registeredEmail is string && data.registeredEmail.size() <= 120 &&
+             data.emailActivated is bool &&
+             data.boundGoogleUid is string && data.boundGoogleUid.size() <= 128 &&
+             data.createdByUid is string && data.createdByUid.size() >= 1 && data.createdByUid.size() <= 128;
+    }
+
+    function isValidManualLoginIndex(data) {
+      return isValidId(data.accountId) &&
+             isValidManagedAccount(data, data.accountId) &&
+             data.keys().hasAll(['accountId', 'username', 'passwordSalt', 'passwordHash', 'active', 'name', 'house', 'phone', 'role', 'roleLabel', 'hidmatEnabled', 'registeredEmail', 'emailActivated', 'boundGoogleUid', 'createdByUid', 'updatedAt']) &&
+             data.keys().hasOnly(['accountId', 'username', 'passwordSalt', 'passwordHash', 'active', 'name', 'house', 'phone', 'role', 'roleLabel', 'hidmatEnabled', 'registeredEmail', 'emailActivated', 'boundGoogleUid', 'createdByUid', 'updatedAt']) &&
+             data.updatedAt is timestamp && data.updatedAt <= request.time;
+    }
+
+    function isValidFcmDeviceToken(data, uid) {
+      return data.uid is string && data.uid == uid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+             data.token is string && data.token.size() >= 1 && data.token.size() <= 512 &&
+             data.platform in ['android', 'ios', 'web'] &&
+             data.role in ['admin', 'member'] &&
+             data.announcementsEnabled is bool &&
+             data.paymentRemindersEnabled is bool &&
+             data.systemUpdatesEnabled is bool;
+    }
+
+    function isValidPushNotificationDispatch(data) {
+      return data.title is string && data.title.size() >= 1 && data.title.size() <= 150 &&
+             data.message is string && data.message.size() >= 1 && data.message.size() <= 600 &&
+             data.eventType in ['announcement', 'payment_reminder', 'system_update'] &&
+             data.targetScope in ['all', 'unpaid', 'pending', 'admins'] &&
+             data.targetTab in ['HOME', 'PAY', 'FINANCE', 'INFO', 'ADMIN_WARGA', 'ACCOUNT'] &&
+             data.authorUid is string && data.authorUid.size() >= 1 && data.authorUid.size() <= 128 &&
+             data.authorName is string && data.authorName.size() >= 1 && data.authorName.size() <= 120;
+    }
+
     // --- COLLECTION RULES ---
 
     match /admins/{uid} {
@@ -220,6 +295,7 @@ service cloud.firestore {
                            isValidId(incoming().inviteCode) &&
                            exists(/databases/$(database)/documents/admin_invites/$(incoming().inviteCode)) &&
                            get(/databases/$(database)/documents/admin_invites/$(incoming().inviteCode)).data.used == false &&
+                           isInviteNotExpired(get(/databases/$(database)/documents/admin_invites/$(incoming().inviteCode)).data) &&
                            (
                              get(/databases/$(database)/documents/admin_invites/$(incoming().inviteCode)).data.targetEmail == '' ||
                              get(/databases/$(database)/documents/admin_invites/$(incoming().inviteCode)).data.targetEmail == request.auth.token.email
@@ -269,7 +345,7 @@ service cloud.firestore {
                        isValidId(inviteCode) &&
                        isValidAdminInvite(incoming(), inviteCode) &&
                        incoming().keys().hasAll(['code', 'targetEmail', 'label', 'used', 'usedByUid', 'usedByEmail', 'createdByUid', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['code', 'targetEmail', 'label', 'used', 'usedByUid', 'usedByEmail', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['code', 'targetEmail', 'label', 'used', 'usedByUid', 'usedByEmail', 'createdByUid', 'expiresAtMillis', 'createdAt', 'updatedAt']) &&
                        incoming().used == false &&
                        incoming().usedByUid == '' &&
                        incoming().usedByEmail == '' &&
@@ -290,6 +366,7 @@ service cloud.firestore {
                        (
                          (
                            existing().used == false &&
+                           isInviteNotExpired(existing()) &&
                            incoming().used == true &&
                            incoming().usedByUid == request.auth.uid &&
                            request.auth.token.email_verified == true &&
@@ -305,27 +382,51 @@ service cloud.firestore {
     }
 
     match /system_settings/{configId} {
-      allow get: if isSignedIn() && isValidId(configId) && configId == 'config';
+      allow get: if isSignedIn() && isValidId(configId) && configId in ['config', 'kas_summary'];
       allow list: if false;
 
       allow create: if isSignedIn() &&
                        isValidId(configId) &&
-                       configId == 'config' &&
-                       isValidSystemSettings(incoming()) &&
-                       incoming().keys().hasAll(['blokName', 'subtitle', 'danaNumber', 'danaAccountName', 'customQrisData', 'iuranAmount', 'hidmatAmount', 'reminderEnabled', 'reminderTitle', 'reminderMessage', 'pushBlastId', 'pushTargetUserId', 'createdAt', 'updatedAt']) &&
-                       incoming().keys().hasOnly(['blokName', 'subtitle', 'danaNumber', 'danaAccountName', 'customQrisData', 'iuranAmount', 'hidmatAmount', 'reminderEnabled', 'reminderTitle', 'reminderMessage', 'pushBlastId', 'pushTargetUserId', 'createdAt', 'updatedAt']) &&
-                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       isPrimaryAdmin();
+                       (
+                         (
+                           configId == 'config' &&
+                           isPrimaryAdmin() &&
+                           isValidSystemSettings(incoming()) &&
+                           incoming().keys().hasAll(['blokName', 'subtitle', 'danaNumber', 'danaAccountName', 'customQrisData', 'iuranAmount', 'hidmatAmount', 'reminderEnabled', 'reminderTitle', 'reminderMessage', 'pushBlastId', 'pushTargetUserId', 'createdAt', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['blokName', 'subtitle', 'danaNumber', 'danaAccountName', 'customQrisData', 'iuranAmount', 'hidmatAmount', 'reminderEnabled', 'reminderTitle', 'reminderMessage', 'pushBlastId', 'pushTargetUserId', 'kasSystemTitle', 'kasSystemNote', 'kasSystemUpdatedBy', 'kasSystemUpdatedLabel', 'deadlineReminderEnabled', 'deadlineReminderDay', 'tariffEffectiveMonth', 'previousIuranAmount', 'previousHidmatAmount', 'createdAt', 'updatedAt']) &&
+                           incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
+                         ) ||
+                         (
+                           configId == 'kas_summary' &&
+                           isAdmin() &&
+                           isValidGlobalKasSummary(incoming()) &&
+                           incoming().keys().hasAll(['allTimePaidIuran', 'allTimePaidHidmat', 'allTimePaidTotal', 'paidByMonth', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['allTimePaidIuran', 'allTimePaidHidmat', 'allTimePaidTotal', 'paidByMonth', 'updatedByName', 'updatedAt']) &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
+                         )
+                       );
 
       allow update: if isSignedIn() &&
                        isValidId(configId) &&
-                       configId == 'config' &&
-                       isValidSystemSettings(incoming()) &&
-                       incoming().createdAt == existing().createdAt &&
-                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
-                       incoming().diff(existing()).affectedKeys().hasOnly(['blokName', 'subtitle', 'danaNumber', 'danaAccountName', 'customQrisData', 'iuranAmount', 'hidmatAmount', 'reminderEnabled', 'reminderTitle', 'reminderMessage', 'pushBlastId', 'pushTargetUserId', 'updatedAt']) &&
-                       isPrimaryAdmin();
+                       (
+                         (
+                           configId == 'config' &&
+                           isPrimaryAdmin() &&
+                           isValidSystemSettings(incoming()) &&
+                           incoming().createdAt == existing().createdAt &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['blokName', 'subtitle', 'danaNumber', 'danaAccountName', 'customQrisData', 'iuranAmount', 'hidmatAmount', 'reminderEnabled', 'reminderTitle', 'reminderMessage', 'pushBlastId', 'pushTargetUserId', 'kasSystemTitle', 'kasSystemNote', 'kasSystemUpdatedBy', 'kasSystemUpdatedLabel', 'deadlineReminderEnabled', 'deadlineReminderDay', 'tariffEffectiveMonth', 'previousIuranAmount', 'previousHidmatAmount', 'updatedAt'])
+                         ) ||
+                         (
+                           configId == 'kas_summary' &&
+                           isAdmin() &&
+                           isValidGlobalKasSummary(incoming()) &&
+                           incoming().keys().hasAll(['allTimePaidIuran', 'allTimePaidHidmat', 'allTimePaidTotal', 'paidByMonth', 'updatedAt']) &&
+                           incoming().keys().hasOnly(['allTimePaidIuran', 'allTimePaidHidmat', 'allTimePaidTotal', 'paidByMonth', 'updatedByName', 'updatedAt']) &&
+                           incoming().updatedAt is timestamp && incoming().updatedAt <= request.time
+                         )
+                       );
 
       allow delete: if false;
     }
@@ -448,6 +549,7 @@ service cloud.firestore {
                        (
                          (
                            isAdmin() &&
+                           (existing().status != 'paid' || isPrimaryAdmin()) &&
                            incoming().diff(existing()).affectedKeys().hasOnly(['status', 'amount', 'dateLabel', 'method', 'note', 'receiptImageUrl', 'receiptOcrText', 'updatedAt'])
                          ) ||
                          (
@@ -462,7 +564,9 @@ service cloud.firestore {
                          )
                        );
 
-      allow delete: if isSignedIn() && isValidId(paymentId) && isAdmin();
+      allow delete: if isSignedIn() &&
+                       isValidId(paymentId) &&
+                       ((isAdmin() && existing().status != 'paid') || isPrimaryAdmin());
     }
 
     match /announcements/{announcementId} {
@@ -649,6 +753,145 @@ service cloud.firestore {
                        incoming().diff(existing()).affectedKeys().hasOnly(['title', 'category', 'month', 'plannedAmount', 'realizedAmount', 'status', 'note', 'updatedByName', 'updatedAt']);
 
       allow delete: if isPrimaryAdmin() && isValidId(planId);
+    }
+
+    // Akun terkelola (Masuk manual Username/Password + Aktivasi oleh Admin Utama + Wajib Aktivasi Email Google)
+    match /managed_accounts/{accountId} {
+      allow get: if isSignedIn() && isValidId(accountId) && (
+        isPrimaryAdmin() ||
+        existing().boundGoogleUid == request.auth.uid ||
+        (request.auth.token.email_verified == true && existing().registeredEmail == request.auth.token.email && existing().active == true)
+      );
+      allow list: if isPrimaryAdmin() ||
+        (isSignedIn() && (
+          resource.data.boundGoogleUid == request.auth.uid ||
+          (request.auth.token.email_verified == true && resource.data.registeredEmail == request.auth.token.email && resource.data.active == true)
+        ));
+
+      allow create: if isPrimaryAdmin() &&
+                       isValidId(accountId) &&
+                       isValidManagedAccount(incoming(), accountId) &&
+                       incoming().keys().hasAll(['accountId', 'username', 'passwordSalt', 'passwordHash', 'active', 'name', 'house', 'phone', 'role', 'roleLabel', 'hidmatEnabled', 'registeredEmail', 'emailActivated', 'boundGoogleUid', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().keys().hasOnly(['accountId', 'username', 'passwordSalt', 'passwordHash', 'active', 'name', 'house', 'phone', 'role', 'roleLabel', 'hidmatEnabled', 'registeredEmail', 'emailActivated', 'boundGoogleUid', 'createdByUid', 'createdAt', 'updatedAt']) &&
+                       incoming().createdByUid == request.auth.uid &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time;
+
+      allow update: if isSignedIn() &&
+                       isValidId(accountId) &&
+                       isValidManagedAccount(incoming(), accountId) &&
+                       incoming().accountId == existing().accountId &&
+                       incoming().createdByUid == existing().createdByUid &&
+                       incoming().createdAt == existing().createdAt &&
+                       incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                       (
+                         (
+                           isPrimaryAdmin() &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['username', 'passwordSalt', 'passwordHash', 'active', 'name', 'house', 'phone', 'role', 'roleLabel', 'hidmatEnabled', 'registeredEmail', 'emailActivated', 'boundGoogleUid', 'updatedAt'])
+                         ) ||
+                         (
+                           existing().active == true &&
+                           incoming().active == existing().active &&
+                           incoming().role == existing().role &&
+                           incoming().roleLabel == existing().roleLabel &&
+                           incoming().hidmatEnabled == existing().hidmatEnabled &&
+                           request.auth.token.email_verified == true &&
+                           (
+                             existing().boundGoogleUid == request.auth.uid ||
+                             (
+                               existing().boundGoogleUid == '' &&
+                               incoming().boundGoogleUid == request.auth.uid &&
+                               incoming().emailActivated == true &&
+                               incoming().registeredEmail == request.auth.token.email &&
+                               (existing().registeredEmail == '' || existing().registeredEmail == request.auth.token.email)
+                             )
+                           ) &&
+                           (
+                             !incoming().emailActivated ||
+                             (incoming().boundGoogleUid == request.auth.uid && (incoming().registeredEmail == existing().registeredEmail || incoming().registeredEmail == request.auth.token.email))
+                           ) &&
+                           incoming().diff(existing()).affectedKeys().hasOnly(['username', 'passwordSalt', 'passwordHash', 'name', 'house', 'phone', 'registeredEmail', 'emailActivated', 'boundGoogleUid', 'updatedAt'])
+                         )
+                       );
+
+      allow delete: if isPrimaryAdmin() && isValidId(accountId);
+    }
+
+    // Indeks lookup login manual berbasis SHA-256 hash (zero-list: hanya exact single-doc get oleh pemilik username/email)
+    match /manual_login_index/{lookupId} {
+      allow get: if isValidManualLookupId(lookupId);
+      allow list: if false;
+
+      allow create, update: if isValidManualLookupId(lookupId) &&
+                               isValidManualLoginIndex(incoming()) &&
+                               (
+                                 isPrimaryAdmin() ||
+                                 (
+                                   isSignedIn() &&
+                                   request.auth.token.email_verified == true &&
+                                   existsAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)) &&
+                                   getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.boundGoogleUid == request.auth.uid &&
+                                   getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.active == true &&
+                                   incoming().username == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.username &&
+                                   incoming().passwordSalt == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.passwordSalt &&
+                                   incoming().passwordHash == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.passwordHash &&
+                                   incoming().active == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.active &&
+                                   incoming().name == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.name &&
+                                   incoming().house == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.house &&
+                                   incoming().phone == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.phone &&
+                                   incoming().role == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.role &&
+                                   incoming().roleLabel == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.roleLabel &&
+                                   incoming().hidmatEnabled == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.hidmatEnabled &&
+                                   incoming().registeredEmail == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.registeredEmail &&
+                                   incoming().emailActivated == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.emailActivated &&
+                                   incoming().boundGoogleUid == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.boundGoogleUid &&
+                                   incoming().createdByUid == getAfter(/databases/$(database)/documents/managed_accounts/$(incoming().accountId)).data.createdByUid
+                                 )
+                               );
+
+      allow delete: if isValidManualLookupId(lookupId) &&
+                       (
+                         isPrimaryAdmin() ||
+                         (
+                           isSignedIn() &&
+                           request.auth.token.email_verified == true &&
+                           existing().boundGoogleUid == request.auth.uid
+                         )
+                       );
+    }
+
+    // Token FCM & Preferensi Push Notifikasi per User
+    match /fcm_tokens/{uid} {
+      allow get: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isAdmin());
+      allow list: if isAdmin();
+
+      allow create, update: if isSignedIn() &&
+                               isValidId(uid) &&
+                               request.auth.uid == uid &&
+                               isValidFcmDeviceToken(incoming(), uid) &&
+                               incoming().keys().hasAll(['uid', 'token', 'platform', 'role', 'announcementsEnabled', 'paymentRemindersEnabled', 'systemUpdatesEnabled', 'updatedAt']) &&
+                               incoming().keys().hasOnly(['uid', 'token', 'platform', 'role', 'announcementsEnabled', 'paymentRemindersEnabled', 'systemUpdatesEnabled', 'updatedAt']) &&
+                               incoming().updatedAt is timestamp && incoming().updatedAt <= request.time &&
+                               (incoming().role == 'member' || isAdmin());
+
+      allow delete: if isSignedIn() && isValidId(uid) && (request.auth.uid == uid || isPrimaryAdmin());
+    }
+
+    // Riwayat & Stream Dispatch Push Notifikasi (Pengumuman, Pengingat Iuran, Update Sistem)
+    match /push_notifications/{notificationId} {
+      allow get: if isSignedIn() && isValidId(notificationId);
+      allow list: if isSignedIn();
+
+      allow create: if isAdmin() &&
+                       isValidId(notificationId) &&
+                       isValidPushNotificationDispatch(incoming()) &&
+                       incoming().authorUid == request.auth.uid &&
+                       incoming().keys().hasAll(['title', 'message', 'eventType', 'targetScope', 'targetTab', 'authorUid', 'authorName', 'createdAt']) &&
+                       incoming().keys().hasOnly(['title', 'message', 'eventType', 'targetScope', 'targetTab', 'authorUid', 'authorName', 'createdAt']) &&
+                       incoming().createdAt is timestamp && incoming().createdAt <= request.time;
+
+      allow update: if false;
+      allow delete: if isPrimaryAdmin() && isValidId(notificationId);
     }
   }
 }

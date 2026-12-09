@@ -26,6 +26,7 @@
         "usedByUid": { "type": "string", "description": "UID of the user who redeemed the code" },
         "usedByEmail": { "type": "string", "description": "Verified email of the user who redeemed the code" },
         "createdByUid": { "type": "string", "description": "Primary admin UID who created this code" },
+        "expiresAtMillis": { "type": "integer", "description": "Optional expiration epoch millis (0 means no expiry)" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp (FieldValue.serverTimestamp())" }
       },
@@ -48,10 +49,33 @@
         "reminderMessage": { "type": "string", "description": "Reminder dialog body message" },
         "pushBlastId": { "type": "integer", "description": "Timestamp ID of latest admin reminder blast" },
         "pushTargetUserId": { "type": "string", "description": "Target scope for reminder blast (all_unpaid or specific UID)" },
+        "kasSystemTitle": { "type": "string", "description": "Global Kas Blok policy/info title authored by Primary Admin" },
+        "kasSystemNote": { "type": "string", "description": "Global Kas Blok written note visible live across all roles and devices" },
+        "kasSystemUpdatedBy": { "type": "string", "description": "Author name of latest Global Kas note update" },
+        "kasSystemUpdatedLabel": { "type": "string", "description": "Formatted timestamp of latest Global Kas note update" },
+        "deadlineReminderEnabled": { "type": "boolean", "description": "Global due-date reminder policy toggle synced across admin devices" },
+        "deadlineReminderDay": { "type": "integer", "description": "Global due-date day of month (1..28)" },
+        "tariffEffectiveMonth": { "type": "string", "description": "Optional YYYY-MM period when new tariff starts applying" },
+        "previousIuranAmount": { "type": "integer", "description": "Prior monthly Iuran rate applied to periods before tariffEffectiveMonth" },
+        "previousHidmatAmount": { "type": "integer", "description": "Prior monthly Hidmat rate applied to periods before tariffEffectiveMonth" },
         "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp of creation (FieldValue.serverTimestamp())" },
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of last update (FieldValue.serverTimestamp())" }
       },
       "required": ["blokName", "subtitle", "danaNumber", "danaAccountName", "customQrisData", "iuranAmount", "hidmatAmount", "reminderEnabled", "reminderTitle", "reminderMessage", "pushBlastId", "pushTargetUserId", "createdAt", "updatedAt"]
+    },
+    "GlobalKasSummary": {
+      "title": "GlobalKasSummary",
+      "description": "Non-PII aggregate of block-wide paid Iuran & Hidmat totals readable by all authenticated residents.",
+      "type": "object",
+      "properties": {
+        "allTimePaidIuran": { "type": "integer", "description": "All-time sum of verified paid Iuran across the block" },
+        "allTimePaidHidmat": { "type": "integer", "description": "All-time sum of verified paid Hidmat across the block" },
+        "allTimePaidTotal": { "type": "integer", "description": "All-time sum of verified paid Iuran + Hidmat across the block" },
+        "paidByMonth": { "type": "object", "description": "Map of YYYY-MM billing month to total paid dues in IDR" },
+        "updatedByName": { "type": "string", "description": "Name of admin who triggered recalculation" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp of latest recalculation" }
+      },
+      "required": ["allTimePaidIuran", "allTimePaidHidmat", "allTimePaidTotal", "paidByMonth", "updatedAt"]
     },
     "Resident": {
       "title": "Resident",
@@ -244,6 +268,87 @@
         "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
       },
       "required": ["title", "category", "month", "plannedAmount", "realizedAmount", "status", "note", "createdByUid", "updatedByName", "createdAt", "updatedAt"]
+    },
+    "ManagedAccount": {
+      "title": "ManagedAccount",
+      "description": "Admin-provisioned & activated resident account supporting manual username/password entry and mandatory email activation for seamless Google sign-in.",
+      "type": "object",
+      "properties": {
+        "accountId": { "type": "string", "description": "Canonical managed account ID" },
+        "username": { "type": "string", "description": "Unique lowercase login username editable by user" },
+        "passwordSalt": { "type": "string", "description": "Cryptographic per-account random salt hex" },
+        "passwordHash": { "type": "string", "description": "Salted SHA-256 hex digest of password" },
+        "active": { "type": "boolean", "description": "Activation status controlled exclusively by Primary Admin" },
+        "name": { "type": "string", "description": "Resident full display name" },
+        "house": { "type": "string", "description": "House unit e.g. Blok CE-05" },
+        "phone": { "type": "string", "description": "Phone number" },
+        "role": { "type": "string", "enum": ["admin", "member"], "description": "Account role" },
+        "roleLabel": { "type": "string", "description": "Role display label" },
+        "hidmatEnabled": { "type": "boolean", "description": "Whether Hidmat applies to this household" },
+        "registeredEmail": { "type": "string", "description": "Verified Gmail address registered for seamless login" },
+        "emailActivated": { "type": "boolean", "description": "Whether email has been verified via Google authentication" },
+        "boundGoogleUid": { "type": "string", "description": "Bound Firebase Auth Google UID once activated" },
+        "createdByUid": { "type": "string", "description": "Primary Admin UID who provisioned the account" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["accountId", "username", "passwordSalt", "passwordHash", "active", "name", "house", "phone", "role", "roleLabel", "hidmatEnabled", "registeredEmail", "emailActivated", "boundGoogleUid", "createdByUid", "createdAt", "updatedAt"]
+    },
+    "ManualLoginIndex": {
+      "title": "ManualLoginIndex",
+      "description": "Zero-list SHA-256 keyed lookup index enabling cross-device manual username/email login before Google Sign-In.",
+      "type": "object",
+      "properties": {
+        "accountId": { "type": "string", "description": "Canonical managed account ID" },
+        "username": { "type": "string", "description": "Unique lowercase login username" },
+        "passwordSalt": { "type": "string", "description": "Cryptographic per-account random salt hex" },
+        "passwordHash": { "type": "string", "description": "Salted SHA-256 hex digest of password" },
+        "active": { "type": "boolean", "description": "Activation status controlled by Primary Admin" },
+        "name": { "type": "string", "description": "Resident full display name" },
+        "house": { "type": "string", "description": "House unit" },
+        "phone": { "type": "string", "description": "Phone number" },
+        "role": { "type": "string", "enum": ["admin", "member"], "description": "Account role" },
+        "roleLabel": { "type": "string", "description": "Role display label" },
+        "hidmatEnabled": { "type": "boolean", "description": "Whether Hidmat applies" },
+        "registeredEmail": { "type": "string", "description": "Registered email address" },
+        "emailActivated": { "type": "boolean", "description": "Whether email has been verified via Google authentication" },
+        "boundGoogleUid": { "type": "string", "description": "Bound Firebase Auth Google UID" },
+        "createdByUid": { "type": "string", "description": "Primary Admin UID" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["accountId", "username", "passwordSalt", "passwordHash", "active", "name", "house", "phone", "role", "roleLabel", "hidmatEnabled", "registeredEmail", "emailActivated", "boundGoogleUid", "createdByUid", "updatedAt"]
+    },
+    "FcmDeviceToken": {
+      "title": "FcmDeviceToken",
+      "description": "Firebase Cloud Messaging device registration token and category subscription preferences owned by each user.",
+      "type": "object",
+      "properties": {
+        "uid": { "type": "string", "description": "Firebase Auth UID of the device owner" },
+        "token": { "type": "string", "description": "FCM registration token" },
+        "platform": { "type": "string", "enum": ["android", "ios", "web"], "description": "Device platform" },
+        "role": { "type": "string", "enum": ["admin", "member"], "description": "Resident role" },
+        "announcementsEnabled": { "type": "boolean", "description": "Subscribed to new announcements notifications" },
+        "paymentRemindersEnabled": { "type": "boolean", "description": "Subscribed to payment reminders notifications" },
+        "systemUpdatesEnabled": { "type": "boolean", "description": "Subscribed to system update notifications" },
+        "updatedAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["uid", "token", "platform", "role", "announcementsEnabled", "paymentRemindersEnabled", "systemUpdatesEnabled", "updatedAt"]
+    },
+    "PushNotificationDispatch": {
+      "title": "PushNotificationDispatch",
+      "description": "FCM and in-app notification dispatch broadcast record triggered by admins for announcements, payment reminders, or system updates.",
+      "type": "object",
+      "properties": {
+        "title": { "type": "string", "description": "Notification title" },
+        "message": { "type": "string", "description": "Notification body message" },
+        "eventType": { "type": "string", "enum": ["announcement", "payment_reminder", "system_update"], "description": "Notification category" },
+        "targetScope": { "type": "string", "enum": ["all", "unpaid", "pending", "admins"], "description": "Audience scope" },
+        "targetTab": { "type": "string", "enum": ["HOME", "PAY", "FINANCE", "INFO", "ADMIN_WARGA", "ACCOUNT"], "description": "Target tab on tap" },
+        "authorUid": { "type": "string", "description": "Admin UID who triggered dispatch" },
+        "authorName": { "type": "string", "description": "Admin display name" },
+        "createdAt": { "type": "string", "format": "date-time", "description": "Server timestamp" }
+      },
+      "required": ["title", "message", "eventType", "targetScope", "targetTab", "authorUid", "authorName", "createdAt"]
     }
   },
   "firestore": {
@@ -261,7 +366,7 @@
     },
     "/system_settings/{configId}": {
       "schema": { "$ref": "#/entities/SystemSettings" },
-      "description": "Global payment and reminder settings document (ID: config)"
+      "description": "Global payment & Kas system note (ID: config) and non-PII block dues aggregate (ID: kas_summary)"
     },
     "/residents/{residentId}": {
       "schema": { "$ref": "#/entities/Resident" },
@@ -302,6 +407,22 @@
     "/budget_plans/{planId}": {
       "schema": { "$ref": "#/entities/BudgetPlan" },
       "description": "Rencana Anggaran Blok - read by all signed-in, write by Primary Admin"
+    },
+    "/managed_accounts/{accountId}": {
+      "schema": { "$ref": "#/entities/ManagedAccount" },
+      "description": "Admin-created & activated accounts supporting manual login and mandatory Google email activation"
+    },
+    "/manual_login_index/{lookupId}": {
+      "schema": { "$ref": "#/entities/ManualLoginIndex" },
+      "description": "Zero-list SHA-256 hash-keyed exact lookup index for manual login across devices"
+    },
+    "/fcm_tokens/{uid}": {
+      "schema": { "$ref": "#/entities/FcmDeviceToken" },
+      "description": "FCM registration tokens & notification preferences per authenticated user"
+    },
+    "/push_notifications/{notificationId}": {
+      "schema": { "$ref": "#/entities/PushNotificationDispatch" },
+      "description": "Push notification broadcasts for new announcements, payment reminders, and system updates"
     }
   }
 }
